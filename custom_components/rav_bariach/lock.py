@@ -3,13 +3,13 @@
 import json
 import logging
 
-from homeassistant.components.lock import LockEntity
-from homeassistant.config_entries import ConfigEntry, ConfigEntryDisabler
+from homeassistant.components.lock import LockEntity, LockEntityFeature
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, FULLFILMENT_API_URI, LockIsJammed, LockStatus
+from .const import DOMAIN, FULLFILMENT_API_URI, LockIsJammed, LockOperations, LockStatus
 from .entity import RavBariachEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,10 +24,13 @@ async def async_setup_entry(
     hub = hass.data[DOMAIN][entry.entry_id]
     devices = hub["coordinator"].data.locks
 
-    async_add_entities(RavBariachLock(hub, device_data, entry) for device_data in devices)
+    async_add_entities(
+        RavBariachLock(hub, device_data, entry) for device_data in devices
+    )
 
 
 class RavBariachLock(RavBariachEntity, LockEntity):
+    """Rav Bariach smart lock."""
 
     _attr_name = None
 
@@ -37,18 +40,29 @@ class RavBariachLock(RavBariachEntity, LockEntity):
         self._attr_unique_id = f"rav_bariach_lock_{self._device_id}"
         self._is_locking = False
         self._is_unlocking = False
+        self._is_opening = False
         self.entry = entry
 
     def _on_data_update(self) -> None:
         self._is_locking = False
         self._is_unlocking = False
+        self._is_opening = False
+
+    @property
+    def supported_features(self) -> LockEntityFeature:
+        """Expose the Open button only while the lock is unlocked."""
+        if self.is_locked is False:
+            return LockEntityFeature.OPEN
+        return LockEntityFeature(0)
 
     @property
     def code_format(self) -> str | None:
-        """Return the required code format."""
-        if self.is_locked:
-            return r"^\d*$"
-        return None
+        """Return the required code format.
+
+        Always return a format so the UI asks for a code for unlock and open
+        (open is only available while the lock is unlocked).
+        """
+        return r"^\d*$"
 
     @property
     def is_locking(self) -> bool:
@@ -59,6 +73,11 @@ class RavBariachLock(RavBariachEntity, LockEntity):
     def is_unlocking(self) -> bool:
         """Return True if the lock is currently unlocking."""
         return self._is_unlocking
+
+    @property
+    def is_opening(self) -> bool:
+        """Return True if the lock is currently opening."""
+        return self._is_opening
 
     @property
     def is_locked(self) -> bool | None:
@@ -93,10 +112,8 @@ class RavBariachLock(RavBariachEntity, LockEntity):
         except Exception as err:
             if getattr(err, "status", None) == 429:
                 _LOGGER.warning("Token refresh rate limit hit. Retrying later.")
-                self.entry.disabled_by = ConfigEntryDisabler.USER
-                raise ConfigEntryNotReady(
-                    translation_domain=DOMAIN,
-                    translation_key="rate_limit_exceeded"
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="rate_limit_exceeded"
                 ) from err
 
             raise
@@ -123,6 +140,7 @@ class RavBariachLock(RavBariachEntity, LockEntity):
             _LOGGER.warning("Server Message -> %s", msg_text)
             self._is_locking = False
             self._is_unlocking = False
+            self._is_opening = False
             self.async_write_ha_state()
 
             raise HomeAssistantError(
@@ -136,10 +154,11 @@ class RavBariachLock(RavBariachEntity, LockEntity):
         code = kwargs.get("code")
         self._is_locking = True
         self._is_unlocking = False
+        self._is_opening = False
         self.async_write_ha_state()
 
         try:
-            await self._send_command("LOCK", code)
+            await self._send_command(LockOperations.LOCK, code)
         except Exception:
             self._is_locking = False
             self.async_write_ha_state()
@@ -155,11 +174,35 @@ class RavBariachLock(RavBariachEntity, LockEntity):
 
         self._is_locking = False
         self._is_unlocking = True
+        self._is_opening = False
         self.async_write_ha_state()
 
         try:
-            await self._send_command("UNLOCK", code)
+            await self._send_command(LockOperations.UNLOCK, code)
         except Exception:
             self._is_unlocking = False
+            self.async_write_ha_state()
+            raise
+
+    async def async_open(self, **kwargs):
+        """Send open command, only available while unlocked."""
+        if self.is_locked:
+            raise HomeAssistantError("Open is only available while the lock is unlocked")
+
+        code = kwargs.get("code")
+        if not code:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="code_required"
+            )
+
+        self._is_locking = False
+        self._is_unlocking = False
+        self._is_opening = True
+        self.async_write_ha_state()
+
+        try:
+            await self._send_command(LockOperations.OPEN, code)
+        except Exception:
+            self._is_opening = False
             self.async_write_ha_state()
             raise

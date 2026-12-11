@@ -1,7 +1,8 @@
 """Constants for the Rav Bariach."""
 
+from enum import IntEnum, StrEnum
+
 from homeassistant.const import Platform
-from enum import IntEnum
 
 MANUFACTURER = "Rav Bariach Smart Lock and Security Systems"
 DEFAULT_NAME = "Rav Bariach Smart"
@@ -35,6 +36,7 @@ class DoorState(IntEnum):
     CLOSED = 1
     OPENED = 2
 
+
 class OnlineStatus(IntEnum):
     OFFLINE = 0
     ONLINE = 1
@@ -42,11 +44,19 @@ class OnlineStatus(IntEnum):
 
 class LockStatus(IntEnum):
     UNLOCKED = 0
-    LOCKED= 1
+    LOCKED = 1
+
 
 class LockIsJammed(IntEnum):
     OK = 0
     JAMMED = 1
+
+
+class LockOperations(StrEnum):
+    LOCK = "LOCK"
+    UNLOCK = "UNLOCK"
+    OPEN = "UNLOCK"
+
 
 DISCONNECT_TIMEOUT = 10
 DISCONNECT_MAX_ATTEMPTS = 3
